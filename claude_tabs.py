@@ -110,7 +110,14 @@ def is_chat(url: QUrl) -> bool:
     return is_allowed(url) and url.path().startswith("/chat/")
 
 
-class ClaudePage(QWebEnginePage):
+class QuietPage(QWebEnginePage):
+    """A page that keeps the web page's own warnings out of the terminal."""
+
+    def javaScriptConsoleMessage(self, level, message, line, source):
+        pass
+
+
+class ClaudePage(QuietPage):
     """A page that stays on Claude; other links go to the system browser."""
 
     def __init__(self, profile, window):
@@ -124,9 +131,6 @@ class ClaudePage(QWebEnginePage):
                 origin, feature, QWebEnginePage.PermissionPolicy.PermissionGrantedByUser
             )
 
-    def javaScriptConsoleMessage(self, level, message, line, source):
-        pass  # keep the web page's own warnings out of the terminal
-
     def acceptNavigationRequest(self, url, nav_type, is_main_frame):
         if not is_main_frame or is_allowed(url) or url.scheme() in ("about", "blob", "data"):
             return True
@@ -138,7 +142,7 @@ class ClaudePage(QWebEnginePage):
         # Links that want a new window: Claude links open a tab here,
         # everything else opens in the system browser.
         note("the page asked for a new window")
-        temp = QWebEnginePage(self.profile(), self)
+        temp = QuietPage(self.profile(), self)
 
         def route(url, page=temp):
             if url.isEmpty():
