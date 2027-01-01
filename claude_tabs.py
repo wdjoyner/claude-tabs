@@ -101,6 +101,11 @@ def is_allowed(url: QUrl) -> bool:
     return any(host == h or host.endswith("." + h) for h in ALLOWED_HOSTS)
 
 
+def note(text: str) -> None:
+    """Print a line for the terminal (seen with ./claude-tabs.sh --fg)."""
+    print("[claude-tabs] " + text, file=sys.stderr, flush=True)
+
+
 def is_chat(url: QUrl) -> bool:
     return is_allowed(url) and url.path().startswith("/chat/")
 
@@ -119,24 +124,31 @@ class ClaudePage(QWebEnginePage):
                 origin, feature, QWebEnginePage.PermissionPolicy.PermissionGrantedByUser
             )
 
+    def javaScriptConsoleMessage(self, level, message, line, source):
+        pass  # keep the web page's own warnings out of the terminal
+
     def acceptNavigationRequest(self, url, nav_type, is_main_frame):
         if not is_main_frame or is_allowed(url) or url.scheme() in ("about", "blob", "data"):
             return True
-        QDesktopServices.openUrl(url)
+        ok = QDesktopServices.openUrl(url)
+        note(f"link sent to your browser ({'ok' if ok else 'FAILED'}): {url.toString()}")
         return False
 
     def createWindow(self, _window_type):
         # Links that want a new window: Claude links open a tab here,
         # everything else opens in the system browser.
+        note("the page asked for a new window")
         temp = QWebEnginePage(self.profile(), self)
 
         def route(url, page=temp):
             if url.isEmpty():
                 return
             if is_allowed(url):
+                note(f"new window opened as a tab: {url.toString()}")
                 self.window_ref.open_tab(url)
             else:
-                QDesktopServices.openUrl(url)
+                ok = QDesktopServices.openUrl(url)
+                note(f"new window sent to your browser ({'ok' if ok else 'FAILED'}): {url.toString()}")
             page.deleteLater()
 
         temp.urlChanged.connect(route)
