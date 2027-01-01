@@ -49,21 +49,38 @@ python3 -m venv ~/claude-tabs-env
 
 ## Run
 
-```
-python claude_tabs.py
-```
-
-On Linux with the virtual environment above:
+The launcher starts it in the background, quietly, and keeps it running after
+the terminal closes:
 
 ```
-~/claude-tabs-env/bin/python claude_tabs.py
+./claude-tabs.sh
 ```
 
-To run it in the background, quietly, and keep it running after the terminal
-closes:
+To run it in the terminal instead, so that error messages show:
 
 ```
-nohup python claude_tabs.py > /dev/null 2>&1 &
+./claude-tabs.sh --fg
+```
+
+The launcher uses the Python in `~/claude-tabs-env` if that environment
+exists, and otherwise `python3`. You can also start the program directly with
+`python claude_tabs.py`.
+
+### Linux with Anaconda
+
+If the program crashes at startup with lines like
+
+```
+xkbcommon: ERROR: failed to add default include path .../anaconda3/share/X11/xkb
+qt.qpa.wayland: failed to create xkb context
+Segmentation fault
+```
+
+Anaconda is pointing Qt at keyboard files that do not exist. The launcher
+already works around this. To start the program directly, use:
+
+```
+XKB_CONFIG_ROOT=/usr/share/X11/xkb ~/claude-tabs-env/bin/python claude_tabs.py
 ```
 
 Sign in with the email-link option. Google sign-in often refuses embedded
@@ -106,8 +123,8 @@ The settings are the constants at the top of `claude_tabs.py`:
   top of the file are updated. Tabs and the chat list keep working either way.
 - **Models in a submenu.** If a model sits inside a submenu of the model menu,
   a new chat may not be able to switch to it.
-- **Tested on one Mac.** It has been run on macOS only so far. Linux should
-  work but is untested.
+- **Lightly tested.** It has been run on one Mac and one Ubuntu-based Linux
+  laptop.
 - **The left pane is narrow.** claude.ai shows its small-window layout there,
   with its menu behind a toggle in the upper left. Widen the pane by dragging
   the divider.
