@@ -1,0 +1,337 @@
+#!/usr/bin/env python3
+"""
+claude_tabs.py -- a small Claude-only browser.
+
+Layout:  one chat-list pane on the left, tabbed chats on the right.
+         Each tab is labeled "<model> · <chat title>".
+
+Install: pip install PyQt6 PyQt6-WebEngine
+Run:     python claude_tabs.py
+
+Works on macOS and Linux. Sign in with the email-link option; Google
+sign-in often refuses embedded browsers.
+"""
+
+import json
+import re
+import sys
+
+from PyQt6.QtCore import QSettings, QTimer, QUrl
+from PyQt6.QtGui import QAction, QDesktopServices, QKeySequence
+from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings
+from PyQt6.QtWebEngineWidgets import QWebEngineView
+from PyQt6.QtWidgets import QApplication, QMainWindow, QSplitter, QTabWidget, QToolBar
+
+# ---------------------------------------------------------------- settings
+HOME_URL = "https://claude.ai/new"          # what a new tab opens
+SIDEBAR_URL = "https://claude.ai/recents"   # the chat list shown on the left
+SIDEBAR_WIDTH = 340                         # pixels
+ALLOWED_HOSTS = ("claude.ai", "claude.com", "anthropic.com")
+MAX_LABEL = 44                              # characters in a tab label
+POLL_MS = 2500                              # how often tab labels refresh
+
+# If the model name stops showing in tab labels, claude.ai's page layout
+# changed: update the selector or the list of model families below.
+MODEL_JS = r"""
+(function () {
+  const families = /(Fable|Mythos|Opus|Sonnet|Haiku)\s*[0-9.]*/i;
+  const direct = document.querySelector('[data-testid="model-selector-dropdown"]');
+  if (direct) {
+    const m = (direct.innerText || "").match(families);
+    if (m) return m[0].trim();
+  }
+  const buttons = document.querySelectorAll('button[aria-haspopup], button');
+  for (const b of buttons) {
+    const text = (b.innerText || "").trim();
+    if (text.length > 0 && text.length < 40) {
+      const m = text.match(families);
+      if (m) return m[0].trim();
+    }
+  }
+  return "";
+})();
+"""
+
+# Picks a model from the page's model menu. WANTED is replaced by the name.
+SELECT_JS = r"""
+(function (want) {
+  const families = /(Fable|Mythos|Opus|Sonnet|Haiku)\s*[0-9.]*/i;
+  let trigger = document.querySelector('[data-testid="model-selector-dropdown"]');
+  if (!trigger) {
+    trigger = Array.from(document.querySelectorAll('button')).find(function (b) {
+      const text = (b.innerText || "").trim();
+      return text.length > 0 && text.length < 40 && families.test(text);
+    });
+  }
+  if (!trigger) return "no model button";
+  const items = function () {
+    return Array.from(document.querySelectorAll(
+      '[role="menuitem"], [role="menuitemradio"], [role="option"]'));
+  };
+  const press = function (type) {
+    trigger.dispatchEvent(new PointerEvent(type,
+      {bubbles: true, cancelable: true, button: 0, pointerType: "mouse"}));
+  };
+  press("pointerdown"); press("pointerup");
+  setTimeout(function () {
+    if (items().length === 0) trigger.click();
+    setTimeout(function () {
+      const hit = items().find(function (i) { return (i.innerText || "").includes(want); });
+      if (hit) { hit.click(); return; }
+      document.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}));
+    }, 350);
+  }, 350);
+  return "tried";
+})(WANTED);
+"""
+SELECT_TRIES = 3   # how often a new chat tries to switch to the wanted model
+# -------------------------------------------------------------------------
+
+
+def model_id(name: str) -> str:
+    """'Sonnet 5.6' -> 'claude-sonnet-5-6' (a guess at claude.ai's model id)."""
+    return "claude-" + re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+
+
+def is_allowed(url: QUrl) -> bool:
+    host = url.host().lower()
+    return any(host == h or host.endswith("." + h) for h in ALLOWED_HOSTS)
+
+
+def is_chat(url: QUrl) -> bool:
+    return is_allowed(url) and url.path().startswith("/chat/")
+
+
+class ClaudePage(QWebEnginePage):
+    """A page that stays on Claude; other links go to the system browser."""
+
+    def __init__(self, profile, window):
+        super().__init__(profile, window)
+        self.window_ref = window
+        self.featurePermissionRequested.connect(self._grant)
+
+    def _grant(self, origin, feature):
+        if is_allowed(origin):
+            self.setFeaturePermission(
+                origin, feature, QWebEnginePage.PermissionPolicy.PermissionGrantedByUser
+            )
+
+    def acceptNavigationRequest(self, url, nav_type, is_main_frame):
+        if not is_main_frame or is_allowed(url) or url.scheme() in ("about", "blob", "data"):
+            return True
+        QDesktopServices.openUrl(url)
+        return False
+
+    def createWindow(self, _window_type):
+        # Links that want a new window: Claude links open a tab here,
+        # everything else opens in the system browser.
+        temp = QWebEnginePage(self.profile(), self)
+
+        def route(url, page=temp):
+            if url.isEmpty():
+                return
+            if is_allowed(url):
+                self.window_ref.open_tab(url)
+            else:
+                QDesktopServices.openUrl(url)
+            page.deleteLater()
+
+        temp.urlChanged.connect(route)
+        return temp
+
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Claude")
+        self.resize(1400, 900)
+        self.store = QSettings("claude-tabs", "claude-tabs")
+        self.models = {}  # view -> last model name seen
+        self.wanted = {}  # view -> [model name a new chat should use, tries left]
+
+        # One persistent profile, so the sign-in survives restarts.
+        self.profile = QWebEngineProfile("claude-tabs", self)
+        self.profile.setPersistentCookiesPolicy(
+            QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies
+        )
+        agent = re.sub(r"\s*QtWebEngine/\S+", "", self.profile.httpUserAgent())
+        self.profile.setHttpUserAgent(agent)
+        self.profile.downloadRequested.connect(lambda item: item.accept())
+        for attr in (
+            QWebEngineSettings.WebAttribute.JavascriptCanAccessClipboard,
+            QWebEngineSettings.WebAttribute.JavascriptCanPaste,
+        ):
+            self.profile.settings().setAttribute(attr, True)
+
+        # Left: the chat list. Clicking a chat opens it in a tab.
+        self.sidebar = QWebEngineView()
+        self.sidebar.setPage(ClaudePage(self.profile, self))
+        self.sidebar.urlChanged.connect(self.sidebar_moved)
+        self.sidebar.setUrl(QUrl(SIDEBAR_URL))
+
+        # Right: the tabs.
+        self.tabs = QTabWidget()
+        self.tabs.setTabsClosable(True)
+        self.tabs.setMovable(True)
+        self.tabs.setDocumentMode(True)
+        self.tabs.tabCloseRequested.connect(self.close_tab)
+        self.tabs.currentChanged.connect(lambda _i: self.refresh_window_title())
+
+        splitter = QSplitter()
+        splitter.addWidget(self.sidebar)
+        splitter.addWidget(self.tabs)
+        splitter.setStretchFactor(0, 0)
+        splitter.setStretchFactor(1, 1)
+        splitter.setSizes([SIDEBAR_WIDTH, 1400 - SIDEBAR_WIDTH])
+        self.setCentralWidget(splitter)
+
+        self.build_toolbar()
+
+        saved = self.store.value("tabs", [], type=list)
+        for address in saved or [HOME_URL]:
+            self.open_tab(QUrl(address), reuse=False)
+        self.tabs.setCurrentIndex(int(self.store.value("current", 0)))
+
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.poll_models)
+        self.timer.start(POLL_MS)
+
+    # ------------------------------------------------------------ toolbar
+    def build_toolbar(self):
+        bar = QToolBar("Main")
+        bar.setMovable(False)
+        self.addToolBar(bar)
+
+        def add(text, shortcut, handler):
+            action = QAction(text, self)
+            action.setShortcut(shortcut)
+            action.triggered.connect(handler)
+            bar.addAction(action)
+
+        add("New chat", QKeySequence.StandardKey.AddTab, self.new_chat)
+        add("Close tab", QKeySequence.StandardKey.Close, lambda: self.close_tab(self.tabs.currentIndex()))
+        add("Reload", QKeySequence.StandardKey.Refresh, self.reload_current)
+        add("Chat list", QKeySequence("Ctrl+L"), lambda: self.sidebar.setUrl(QUrl(SIDEBAR_URL)))
+
+    def new_chat(self, _checked=False, in_current_tab=False):
+        """Start a new chat with the current tab's model.
+
+        The toolbar button and Cmd/Ctrl-T open it in a new tab; the chat
+        list pane's own "+ New" button reuses the current tab, as on the site.
+        """
+        current = self.tabs.currentWidget()
+        model = self.models.get(current, "")
+        url = QUrl(HOME_URL)
+        if model:
+            url.setQuery("model=" + model_id(model))
+        if in_current_tab and current is not None:
+            view = current
+            view.setUrl(url)
+        else:
+            view = self.open_tab(url, reuse=False)
+        if model:
+            self.wanted[view] = [model, SELECT_TRIES]
+
+    def reload_current(self):
+        view = self.tabs.currentWidget()
+        if view:
+            view.reload()
+
+    # --------------------------------------------------------------- tabs
+    def open_tab(self, url, reuse=True):
+        if reuse:
+            for i in range(self.tabs.count()):
+                if self.tabs.widget(i).url().path() == url.path():
+                    self.tabs.setCurrentIndex(i)
+                    return self.tabs.widget(i)
+        view = QWebEngineView()
+        view.setPage(ClaudePage(self.profile, self))
+        view.titleChanged.connect(lambda _t, v=view: self.relabel(v))
+        view.setUrl(url)
+        index = self.tabs.addTab(view, "New chat")
+        self.tabs.setCurrentIndex(index)
+        return view
+
+    def close_tab(self, index):
+        view = self.tabs.widget(index)
+        if view is None:
+            return
+        self.tabs.removeTab(index)
+        self.models.pop(view, None)
+        self.wanted.pop(view, None)
+        view.deleteLater()
+        if self.tabs.count() == 0:
+            self.open_tab(QUrl(HOME_URL), reuse=False)
+
+    def sidebar_moved(self, url):
+        # The chat list navigated to a chat or to a new chat: show it in a
+        # tab instead, and put the list back.
+        if is_chat(url):
+            self.open_tab(url)
+        elif is_allowed(url) and url.path().rstrip("/") == "/new":
+            self.new_chat(in_current_tab=True)  # the pane's own "+ New" button
+        else:
+            return
+        QTimer.singleShot(0, lambda: self.sidebar.setUrl(QUrl(SIDEBAR_URL)))
+
+    # ------------------------------------------------------------- labels
+    def poll_models(self):
+        for i in range(self.tabs.count()):
+            view = self.tabs.widget(i)
+            view.page().runJavaScript(MODEL_JS, 0, lambda name, v=view: self.got_model(v, name))
+
+    def got_model(self, view, name):
+        try:
+            if self.tabs.indexOf(view) == -1:
+                return
+        except RuntimeError:  # the tab was closed before the answer came back
+            return
+        name = (name or "").strip()
+        if name and view in self.wanted:
+            want, tries = self.wanted[view]
+            if name == want or tries <= 0:
+                del self.wanted[view]
+            else:
+                self.wanted[view][1] = tries - 1
+                view.page().runJavaScript(SELECT_JS.replace("WANTED", json.dumps(want)))
+        if name and self.models.get(view) != name:
+            self.models[view] = name
+            self.relabel(view)
+
+    def relabel(self, view):
+        index = self.tabs.indexOf(view)
+        if index == -1:
+            return
+        title = re.sub(r"\s*[-|–]\s*Claude\s*$", "", view.title() or "").strip()
+        if not title or title.startswith("http") or title == "Claude":
+            title = "New chat"
+        model = self.models.get(view, "")
+        full = f"{model} · {title}" if model else title
+        short = full if len(full) <= MAX_LABEL else full[: MAX_LABEL - 1] + "…"
+        self.tabs.setTabText(index, short)
+        self.tabs.setTabToolTip(index, full)
+        self.refresh_window_title()
+
+    def refresh_window_title(self):
+        index = self.tabs.currentIndex()
+        tip = self.tabs.tabToolTip(index) if index >= 0 else ""
+        self.setWindowTitle(f"{tip} — Claude" if tip else "Claude")
+
+    # -------------------------------------------------------------- close
+    def closeEvent(self, event):
+        addresses = [self.tabs.widget(i).url().toString() for i in range(self.tabs.count())]
+        self.store.setValue("tabs", addresses)
+        self.store.setValue("current", self.tabs.currentIndex())
+        super().closeEvent(event)
+
+
+def main():
+    app = QApplication(sys.argv)
+    app.setApplicationName("Claude Tabs")
+    window = MainWindow()
+    window.show()
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()

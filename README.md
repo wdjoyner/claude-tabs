@@ -1,2 +1,121 @@
 # claude-tabs
-this is an an unofficial, personal tool, not affiliated with Anthropic. you can use claude in tabs now:-)
+
+An unofficial, personal tool, not affiliated with Anthropic. You can use Claude in tabs now :-)
+
+`claude_tabs.py` is a small Claude-only browser: one chat list on the left,
+tabbed chats on the right, and each tab labeled with the model it is using.
+
+```
++-----------+--------------------------------------------------+
+| New chat  Close tab  Reload  Chat list                       |
++-----------+--------------------------------------------------+
+|           | Fable 5.2 · Baseball book | Opus 5.6 · Referee | |
+| chat list +--------------------------------------------------+
+|           |                                                  |
+| (click a  |              the chat in this tab                |
+|  chat to  |                                                  |
+|  open it) |                                                  |
++-----------+--------------------------------------------------+
+```
+
+## What it does
+
+- **One chat list, many tabs.** Clicking a chat in the left pane opens it in a
+  tab, or jumps to its tab if it is already open.
+- **Model in the tab label.** Each tab reads like `Fable 5.2 · Chat title`, and
+  the label follows along when you switch models.
+- **New chats keep the model.** A new chat starts with the model of the tab you
+  were in.
+- **Claude only.** Links to other sites open in your normal browser.
+- **Remembers things.** Your sign-in and your open tabs come back after a restart.
+
+## Install
+
+You need Python 3.9 or later.
+
+macOS:
+
+```
+pip install -r requirements.txt
+```
+
+Linux (a virtual environment avoids the "externally managed" pip error):
+
+```
+python3 -m venv ~/claude-tabs-env
+~/claude-tabs-env/bin/pip install -r requirements.txt
+```
+
+## Run
+
+```
+python claude_tabs.py
+```
+
+On Linux with the virtual environment above:
+
+```
+~/claude-tabs-env/bin/python claude_tabs.py
+```
+
+To run it in the background, quietly, and keep it running after the terminal
+closes:
+
+```
+nohup python claude_tabs.py > /dev/null 2>&1 &
+```
+
+Sign in with the email-link option. Google sign-in often refuses embedded
+browsers such as this one.
+
+## Using it
+
+| Action | How |
+| --- | --- |
+| Open a chat in a tab | Click it in the left pane |
+| New chat in a new tab | Toolbar **New chat**, or Cmd/Ctrl-T |
+| New chat in the current tab | **+ New** in the left pane's own menu |
+| Close a tab | Toolbar **Close tab**, or Cmd/Ctrl-W |
+| Reload a tab | Toolbar **Reload**, or Cmd/Ctrl-R |
+| Put the chat list back | Toolbar **Chat list**, or Ctrl-L |
+
+A chat you close or replace is not lost. It stays in the chat list.
+
+## Settings
+
+The settings are the constants at the top of `claude_tabs.py`:
+
+| Name | Meaning |
+| --- | --- |
+| `HOME_URL` | The page a new tab opens |
+| `SIDEBAR_URL` | The page shown in the left pane |
+| `SIDEBAR_WIDTH` | Starting width of the left pane, in pixels |
+| `ALLOWED_HOSTS` | Sites the window may visit; everything else goes to your browser |
+| `MAX_LABEL` | Longest tab label, in characters |
+| `POLL_MS` | How often the tab labels refresh, in milliseconds |
+| `SELECT_TRIES` | How many times a new chat tries to switch to the wanted model |
+
+## Known limits
+
+- **It reads claude.ai's page.** There is no official hook for the model name
+  or for choosing a model, so the script finds the model button on the page.
+  If the site's layout changes, the model may vanish from the tab labels, or new
+  chats may stop keeping the model, until `MODEL_JS` and `SELECT_JS` near the
+  top of the file are updated. Tabs and the chat list keep working either way.
+- **Models in a submenu.** If a model sits inside a submenu of the model menu,
+  a new chat may not be able to switch to it.
+- **Tested on one Mac.** It has been run on macOS only so far. Linux should
+  work but is untested.
+- **The left pane is narrow.** claude.ai shows its small-window layout there,
+  with its menu behind a toggle in the upper left. Widen the pane by dragging
+  the divider.
+- **Human-verification pages.** If claude.ai's "Just a moment..." check never
+  clears in this window, use a dedicated browser profile instead.
+
+## License
+
+GPL-3.0; see `LICENSE`. PyQt6, which this script uses, is also GPL-licensed.
+
+## Credits
+
+Written by David Joyner with Claude (Anthropic).
