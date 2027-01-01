@@ -59,6 +59,17 @@ python3 -m venv ~/claude-tabs-env
 If the `venv` line fails and mentions `ensurepip`, run
 `sudo apt install python3-venv` and repeat it.
 
+On a Wayland desktop (most current Linux desktops), copying needs one more
+package:
+
+```
+sudo apt install wl-clipboard
+```
+
+There, text copied in the window (a copy button, Ctrl+C, the right-click menu)
+may never reach the desktop's clipboard, so the program hands it to the
+desktop's own clipboard command, `wl-copy`, which that package provides.
+
 ## Run
 
 The launcher starts it in the background, quietly, and keeps it running after

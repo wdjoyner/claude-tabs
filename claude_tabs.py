@@ -15,11 +15,16 @@ sign-in often refuses embedded browsers.
 import json
 import os
 import re
+import secrets
+import shutil
+import subprocess
 import sys
 
 from PyQt6.QtCore import QSettings, QTimer, QUrl
 from PyQt6.QtGui import QAction, QDesktopServices, QKeySequence
-from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings
+from PyQt6.QtWebEngineCore import (
+    QWebEnginePage, QWebEngineProfile, QWebEngineScript, QWebEngineSettings,
+)
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWidgets import (
     QApplication, QFileDialog, QMainWindow, QSplitter, QTabWidget, QToolBar,
@@ -88,6 +93,62 @@ SELECT_JS = r"""
 })(WANTED);
 """
 SELECT_TRIES = 3   # how often a new chat tries to switch to the wanted model
+
+# On Linux under Wayland, text copied in the page may never reach the desktop's
+# clipboard. There, this script runs in every page and reports what the page
+# copies (a copy button, Ctrl+C, the right-click menu); the program then hands
+# the text to the desktop's own clipboard command, wl-copy. TOKEN is replaced
+# by a mark that is new each time the program starts.
+COPY_JS = r"""
+(function () {
+  if (window.__claudeTabsCopy) return;
+  window.__claudeTabsCopy = true;
+  const log = console.log.bind(console);
+  const report = (text) => {
+    if (typeof text === "string" && text.length) log("TOKEN" + JSON.stringify(text));
+  };
+  const clip = navigator.clipboard;
+  if (clip && clip.writeText) {
+    const writeText = clip.writeText.bind(clip);
+    clip.writeText = (text) => {
+      report(String(text));
+      return writeText(text).catch(() => undefined);
+    };
+  }
+  if (clip && clip.write) {
+    const write = clip.write.bind(clip);
+    clip.write = (items) => {
+      try {
+        for (const item of items) {
+          if (item.types.includes("text/plain")) {
+            item.getType("text/plain").then((blob) => blob.text()).then(report);
+            break;
+          }
+        }
+      } catch (e) {}
+      return write(items).catch(() => undefined);
+    };
+  }
+  const selected = () => {
+    const el = document.activeElement;
+    if (el && typeof el.value === "string" && typeof el.selectionStart === "number") {
+      return el.value.substring(el.selectionStart, el.selectionEnd);
+    }
+    return String(window.getSelection() || "");
+  };
+  const onCopy = (event) => {
+    const text = selected();   // read now: a cut removes the selection
+    setTimeout(() => {
+      // A page that fills the clipboard itself says so here.
+      let own = "";
+      try { own = event.clipboardData.getData("text/plain"); } catch (e) {}
+      report(own || text);
+    }, 0);
+  };
+  document.addEventListener("copy", onCopy, true);
+  document.addEventListener("cut", onCopy, true);
+})();
+"""
 # -------------------------------------------------------------------------
 
 
@@ -106,6 +167,15 @@ def note(text: str) -> None:
     print("[claude-tabs] " + text, file=sys.stderr, flush=True)
 
 
+def on_wayland() -> bool:
+    """True on a Linux desktop that runs Wayland (and the program was not told to use X11)."""
+    if not sys.platform.startswith("linux"):
+        return False
+    if os.environ.get("QT_QPA_PLATFORM", "").startswith("xcb"):
+        return False
+    return bool(os.environ.get("WAYLAND_DISPLAY")) or os.environ.get("XDG_SESSION_TYPE") == "wayland"
+
+
 def is_chat(url: QUrl) -> bool:
     return is_allowed(url) and url.path().startswith("/chat/")
 
@@ -113,8 +183,35 @@ def is_chat(url: QUrl) -> bool:
 class QuietPage(QWebEnginePage):
     """A page that keeps the web page's own warnings out of the terminal."""
 
+    copy_mark = None   # set on Wayland: the start of a line from COPY_JS
+    copy_warned = False
+
     def javaScriptConsoleMessage(self, level, message, line, source):
-        pass
+        mark = QuietPage.copy_mark
+        if mark and message.startswith(mark):
+            try:
+                text = json.loads(message[len(mark):])
+            except ValueError:
+                return
+            if isinstance(text, str):
+                desktop_copy(text)
+
+
+def desktop_copy(text: str) -> None:
+    """Put text on the Wayland desktop's clipboard with wl-copy."""
+    tool = shutil.which("wl-copy")
+    if not tool:
+        if not QuietPage.copy_warned:
+            QuietPage.copy_warned = True
+            note("Copying needs wl-copy here. Install it with:  sudo apt install wl-clipboard")
+        return
+    try:
+        subprocess.run(
+            [tool, "--type", "text/plain;charset=utf-8"], input=text.encode("utf-8"),
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        note(f"wl-copy failed: {error}")
 
 
 class ClaudePage(QuietPage):
@@ -181,6 +278,8 @@ class MainWindow(QMainWindow):
             QWebEngineSettings.WebAttribute.JavascriptCanPaste,
         ):
             self.profile.settings().setAttribute(attr, True)
+        if on_wayland():
+            self.install_copy_helper()
 
         # Left: the chat list. Clicking a chat shows it in the current tab.
         self.sidebar = QWebEngineView()
@@ -214,6 +313,21 @@ class MainWindow(QMainWindow):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll_models)
         self.timer.start(POLL_MS)
+
+    # ------------------------------------------------------------ copying
+    def install_copy_helper(self):
+        """Have every page report what it copies, for desktop_copy (Wayland only)."""
+        QuietPage.copy_mark = "claude-tabs-copy-" + secrets.token_hex(8) + ":"
+        script = QWebEngineScript()
+        script.setName("claude-tabs-copy")
+        script.setSourceCode(COPY_JS.replace("TOKEN", QuietPage.copy_mark))
+        script.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
+        script.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
+        script.setRunsOnSubFrames(True)
+        self.profile.scripts().insert(script)
+        if not shutil.which("wl-copy"):
+            QuietPage.copy_warned = True
+            note("Copying needs wl-copy here. Install it with:  sudo apt install wl-clipboard")
 
     # ---------------------------------------------------------- downloads
     def save_download(self, item):
