@@ -32,7 +32,14 @@ tabbed chats on the right, and each tab labeled with the model it is using.
 
 ## Install
 
-You need Python 3.9 or later.
+You need Python 3.9 or later, and git to get the files:
+
+```
+git clone https://github.com/wdjoyner/claude-tabs
+cd claude-tabs
+```
+
+Then install the two packages it needs.
 
 macOS:
 
@@ -46,6 +53,9 @@ Linux (a virtual environment avoids the "externally managed" pip error):
 python3 -m venv ~/claude-tabs-env
 ~/claude-tabs-env/bin/pip install -r requirements.txt
 ```
+
+If the `venv` line fails and mentions `ensurepip`, run
+`sudo apt install python3-venv` and repeat it.
 
 ## Run
 
@@ -85,6 +95,9 @@ XKB_CONFIG_ROOT=/usr/share/X11/xkb ~/claude-tabs-env/bin/python claude_tabs.py
 
 Sign in with the email-link option. Google sign-in often refuses embedded
 browsers such as this one.
+
+To stop the program, close its window. To get a newer version later, run
+`git pull` in the `claude-tabs` folder and start it again.
 
 ## Using it
 
