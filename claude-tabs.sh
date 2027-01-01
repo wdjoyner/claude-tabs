@@ -4,8 +4,8 @@
 #   ./claude-tabs.sh        start it in the background, quietly
 #   ./claude-tabs.sh --fg   run it in this terminal, so error messages show
 #
-# Uses the Python in ~/claude-tabs-env if that environment exists,
-# otherwise python3 (or python).
+# Uses the first Python that has PyQt6 installed: the one in
+# ~/claude-tabs-env, then python, then python3.
 
 # Find the folder this script really lives in, even when run by a shortcut.
 src="${BASH_SOURCE[0]}"
@@ -16,13 +16,19 @@ while [ -L "$src" ]; do
 done
 here="$(cd -P "$(dirname "$src")" && pwd)"
 
-if [ -x "$HOME/claude-tabs-env/bin/python" ]; then
-    py="$HOME/claude-tabs-env/bin/python"
-else
-    py="$(command -v python3 || command -v python)"
-fi
+# Use the first Python that has PyQt6 installed.
+py=""
+for candidate in "$HOME/claude-tabs-env/bin/python" python python3; do
+    found="$(command -v "$candidate" 2>/dev/null)" || continue
+    if "$found" -c "import PyQt6.QtWebEngineWidgets" > /dev/null 2>&1; then
+        py="$found"
+        break
+    fi
+done
 if [ -z "$py" ]; then
-    echo "No Python found. See the README for install steps." >&2
+    echo "No Python with PyQt6 was found." >&2
+    echo "Install it with:  pip install -r \"$here/requirements.txt\"" >&2
+    echo "(see the README), then run this again." >&2
     exit 1
 fi
 

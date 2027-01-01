@@ -74,9 +74,9 @@ To run it in the terminal instead, so that error messages show:
 ./claude-tabs.sh --fg
 ```
 
-The launcher uses the Python in `~/claude-tabs-env` if that environment
-exists, and otherwise `python3`. You can also start the program directly with
-`python claude_tabs.py`.
+The launcher uses the first Python that has PyQt6 installed: the one in
+`~/claude-tabs-env`, then `python`, then `python3`. You can also start the
+program directly with `python claude_tabs.py`.
 
 ### Linux with Anaconda
 
