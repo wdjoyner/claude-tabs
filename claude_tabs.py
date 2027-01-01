@@ -163,7 +163,7 @@ class MainWindow(QMainWindow):
         ):
             self.profile.settings().setAttribute(attr, True)
 
-        # Left: the chat list. Clicking a chat opens it in a tab.
+        # Left: the chat list. Clicking a chat shows it in the current tab.
         self.sidebar = QWebEngineView()
         self.sidebar.setPage(ClaudePage(self.profile, self))
         self.sidebar.urlChanged.connect(self.sidebar_moved)
@@ -252,6 +252,20 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentIndex(index)
         return view
 
+    def show_chat(self, url):
+        """A chat was clicked in the chat list: show it in the current tab,
+        as a browser would. If it is already open in a tab, go to that tab."""
+        for i in range(self.tabs.count()):
+            if self.tabs.widget(i).url().path() == url.path():
+                self.tabs.setCurrentIndex(i)
+                return
+        current = self.tabs.currentWidget()
+        if current is None:
+            self.open_tab(url, reuse=False)
+            return
+        self.wanted.pop(current, None)
+        current.setUrl(url)
+
     def close_tab(self, index):
         view = self.tabs.widget(index)
         if view is None:
@@ -264,10 +278,10 @@ class MainWindow(QMainWindow):
             self.open_tab(QUrl(HOME_URL), reuse=False)
 
     def sidebar_moved(self, url):
-        # The chat list navigated to a chat or to a new chat: show it in a
-        # tab instead, and put the list back.
+        # The chat list navigated to a chat or to a new chat: show it in the
+        # current tab instead, and put the list back.
         if is_chat(url):
-            self.open_tab(url)
+            self.show_chat(url)
         elif is_allowed(url) and url.path().rstrip("/") == "/new":
             self.new_chat(in_current_tab=True)  # the pane's own "+ New" button
         else:

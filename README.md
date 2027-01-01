@@ -20,8 +20,9 @@ tabbed chats on the right, and each tab labeled with the model it is using.
 
 ## What it does
 
-- **One chat list, many tabs.** Clicking a chat in the left pane opens it in a
-  tab, or jumps to its tab if it is already open.
+- **One chat list, many tabs.** Clicking a chat in the left pane shows it in
+  the current tab, as a browser would, or jumps to its tab if it is already
+  open. Cmd/Ctrl-click opens it in a new tab.
 - **Model in the tab label.** Each tab reads like `Fable 5.2 · Chat title`, and
   the label follows along when you switch models.
 - **New chats keep the model.** A new chat starts with the model of the tab you
@@ -72,7 +73,8 @@ browsers such as this one.
 
 | Action | How |
 | --- | --- |
-| Open a chat in a tab | Click it in the left pane |
+| Show a chat in the current tab | Click it in the left pane |
+| Open a chat in a new tab | Cmd/Ctrl-click it in the left pane |
 | New chat in a new tab | Toolbar **New chat**, or Cmd/Ctrl-T |
 | New chat in the current tab | **+ New** in the left pane's own menu |
 | Close a tab | Toolbar **Close tab**, or Cmd/Ctrl-W |
