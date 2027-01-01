@@ -28,6 +28,8 @@ tabbed chats on the right, and each tab labeled with the model it is using.
 - **New chats keep the model.** A new chat starts with the model of the tab you
   were in.
 - **Claude only.** Links to other sites open in your normal browser.
+- **Downloads ask where to save.** A download opens the usual "Save As"
+  window, starting in the folder you used last.
 - **Remembers things.** Your sign-in and your open tabs come back after a restart.
 
 ## Install

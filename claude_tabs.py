@@ -13,6 +13,7 @@ sign-in often refuses embedded browsers.
 """
 
 import json
+import os
 import re
 import sys
 
@@ -20,7 +21,9 @@ from PyQt6.QtCore import QSettings, QTimer, QUrl
 from PyQt6.QtGui import QAction, QDesktopServices, QKeySequence
 from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings
 from PyQt6.QtWebEngineWidgets import QWebEngineView
-from PyQt6.QtWidgets import QApplication, QMainWindow, QSplitter, QTabWidget, QToolBar
+from PyQt6.QtWidgets import (
+    QApplication, QFileDialog, QMainWindow, QSplitter, QTabWidget, QToolBar,
+)
 
 # ---------------------------------------------------------------- settings
 HOME_URL = "https://claude.ai/new"          # what a new tab opens
@@ -156,7 +159,7 @@ class MainWindow(QMainWindow):
         )
         agent = re.sub(r"\s*QtWebEngine/\S+", "", self.profile.httpUserAgent())
         self.profile.setHttpUserAgent(agent)
-        self.profile.downloadRequested.connect(lambda item: item.accept())
+        self.profile.downloadRequested.connect(self.save_download)
         for attr in (
             QWebEngineSettings.WebAttribute.JavascriptCanAccessClipboard,
             QWebEngineSettings.WebAttribute.JavascriptCanPaste,
@@ -195,6 +198,22 @@ class MainWindow(QMainWindow):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll_models)
         self.timer.start(POLL_MS)
+
+    # ---------------------------------------------------------- downloads
+    def save_download(self, item):
+        """Ask where to save a download, starting in the folder used last."""
+        folder = self.store.value("download_dir", "", type=str)
+        if not folder or not os.path.isdir(folder):
+            folder = item.downloadDirectory()
+        suggested = os.path.join(folder, item.downloadFileName())
+        path, _filter = QFileDialog.getSaveFileName(self, "Save As", suggested)
+        if not path:
+            item.cancel()
+            return
+        item.setDownloadDirectory(os.path.dirname(path))
+        item.setDownloadFileName(os.path.basename(path))
+        self.store.setValue("download_dir", os.path.dirname(path))
+        item.accept()
 
     # ------------------------------------------------------------ toolbar
     def build_toolbar(self):
