@@ -7,7 +7,7 @@ tabbed chats on the right, and each tab labeled with the model it is using.
 
 ```
 +-----------+--------------------------------------------------+
-| New chat  Close tab  Reload  Chat list                       |
+| New chat  Close tab  Reload  Refresh list                    |
 +-----------+--------------------------------------------------+
 |           | Fable 5.2 · Baseball book | Opus 5.6 · Referee | |
 | chat list +--------------------------------------------------+
@@ -30,6 +30,8 @@ tabbed chats on the right, and each tab labeled with the model it is using.
 - **Claude only.** Links to other sites open in your normal browser.
 - **Downloads ask where to save.** A download opens the usual "Save As"
   window, starting in the folder you used last.
+- **Refresh the list.** The chat list does not update by itself; the
+  **Refresh list** button reloads it.
 - **Remembers things.** Your sign-in and your open tabs come back after a restart.
 
 ## Install
@@ -111,7 +113,7 @@ To stop the program, close its window. To get a newer version later, run
 | New chat in the current tab | **+ New** in the left pane's own menu |
 | Close a tab | Toolbar **Close tab**, or Cmd/Ctrl-W |
 | Reload a tab | Toolbar **Reload**, or Cmd/Ctrl-R |
-| Put the chat list back | Toolbar **Chat list**, or Ctrl-L |
+| Refresh the chat list | Toolbar **Refresh list**, or Cmd/Ctrl-L |
 
 A chat you close or replace is not lost. It stays in the chat list.
 

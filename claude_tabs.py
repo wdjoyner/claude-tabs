@@ -246,7 +246,7 @@ class MainWindow(QMainWindow):
         add("New chat", QKeySequence.StandardKey.AddTab, self.new_chat)
         add("Close tab", QKeySequence.StandardKey.Close, lambda: self.close_tab(self.tabs.currentIndex()))
         add("Reload", QKeySequence.StandardKey.Refresh, self.reload_current)
-        add("Chat list", QKeySequence("Ctrl+L"), lambda: self.sidebar.setUrl(QUrl(SIDEBAR_URL)))
+        add("Refresh list", QKeySequence("Ctrl+L"), self.refresh_list)
 
     def new_chat(self, _checked=False, in_current_tab=False):
         """Start a new chat with the current tab's model.
@@ -266,6 +266,13 @@ class MainWindow(QMainWindow):
             view = self.open_tab(url, reuse=False)
         if model:
             self.wanted[view] = [model, SELECT_TRIES]
+
+    def refresh_list(self):
+        """Reload the chat list pane, going back to the list if it wandered."""
+        if self.sidebar.url() == QUrl(SIDEBAR_URL):
+            self.sidebar.reload()
+        else:
+            self.sidebar.setUrl(QUrl(SIDEBAR_URL))
 
     def reload_current(self):
         view = self.tabs.currentWidget()
