@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-claude_tabs.py -- a small Claude-only browser.
+claude_tabs.py -- a small Claude and ChatGPT browser.
 
 Layout:  one chat-list pane on the left, tabbed chats on the right.
          Each tab is labeled "<model> · <chat title>".
@@ -27,14 +27,17 @@ from PyQt6.QtWebEngineCore import (
 )
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWidgets import (
+    QStackedWidget,
     QApplication, QFileDialog, QMainWindow, QSplitter, QTabWidget, QToolBar,
 )
 
 # ---------------------------------------------------------------- settings
-HOME_URL = "https://claude.ai/new"          # what a new tab opens
-SIDEBAR_URL = "https://claude.ai/recents"   # the chat list shown on the left
-SIDEBAR_WIDTH = 340                         # pixels
-ALLOWED_HOSTS = ("claude.ai", "claude.com", "anthropic.com")
+CLAUDE, GPT = "Claude", "ChatGPT"
+HOME = {CLAUDE: "https://claude.ai/new", GPT: "https://chatgpt.com/"}
+LIST = {CLAUDE: "https://claude.ai/recents", GPT: HOME[GPT]}
+SIDEBAR_WIDTH = 340
+CLAUDE_HOSTS = ("claude.ai", "claude.com", "anthropic.com")
+GPT_HOSTS = ("chatgpt.com", "auth.openai.com", "auth0.openai.com")
 MAX_LABEL = 44                              # characters in a tab label
 POLL_MS = 2500                              # how often tab labels refresh
 
@@ -93,6 +96,70 @@ SELECT_JS = r"""
 })(WANTED);
 """
 SELECT_TRIES = 3   # how often a new chat tries to switch to the wanted model
+# Read only the visible picker. Use the same first-line comparison for
+# menu entries, whose remaining lines often describe the model.
+GPT_PICKER = r"""
+function picker() {
+  if (location.hostname !== "chatgpt.com") return null;
+  const buttons = document.querySelectorAll(
+    'button[data-testid*="model-switcher"], button[data-testid*="model-selector"], ' +
+    'button[aria-label*="model" i][aria-haspopup], header button[aria-haspopup], ' +
+    'form button[aria-haspopup]');
+  for (const b of buttons) {
+    if (!b.getClientRects().length) continue;
+    const name = label(b);
+    if (!name || name.length > 60 || name === "ChatGPT") continue;
+    if (/model-(switcher|selector)/.test(b.dataset.testid || "") ||
+        /^(GPT[- ]?\d|o\d|Instant\b|Thinking\b|Pro\b|Auto\b|Astra\b)/i.test(name))
+      return b;
+  }
+  return null;
+}
+function label(b) {
+  return (b.innerText || "").trim().split("\n")[0].replace(/^ChatGPT\s+/i, "").trim();
+}
+"""
+GPT_MODEL_JS = "(function() {" + GPT_PICKER + """
+  const b = picker();
+  return b ? label(b) : "";
+})();"""
+GPT_SELECT_JS = "(function(want) {" + GPT_PICKER + """
+  const b = picker();
+  if (!b || b.getAttribute("aria-expanded") === "true" ||
+      document.querySelector('[role="dialog"], [role="menu"]')) return;
+  b.dispatchEvent(new PointerEvent("pointerdown", {bubbles:true, button:0, pointerType:"mouse"}));
+  b.dispatchEvent(new PointerEvent("pointerup", {bubbles:true, button:0, pointerType:"mouse"}));
+  setTimeout(() => {
+    if (!document.querySelector('[role="menu"], [role="listbox"]')) b.click();
+    setTimeout(() => {
+      const menu = document.getElementById(b.getAttribute("aria-controls")) ||
+                   document.querySelector('[role="menu"], [role="listbox"]');
+      if (!menu) return;
+      const options = menu.querySelectorAll('[role="menuitem"], [role="menuitemradio"], [role="option"]');
+      const match = Array.from(options).find(i => label(i) === want && i.getClientRects().length);
+      if (match) match.click();
+      else menu.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", bubbles:true}));
+    }, 350);
+  }, 350);
+})(WANTED);"""
+
+# ChatGPT collapses history at phone widths. Open it once after hydration.
+OPEN_HISTORY_JS = """
+(function () {
+  if (location.hostname !== "chatgpt.com") return;
+  let tries = 20;
+  const timer = setInterval(() => {
+    if (--tries <= 0) clearInterval(timer);
+    const button = document.querySelector(
+      'button[data-testid="open-sidebar-button"], button[aria-label="Open sidebar" i]');
+    if (button && button.getClientRects().length) {
+      clearInterval(timer);
+      button.click();
+    }
+  }, 300);
+})();
+"""
+
 
 # On Linux under Wayland, text copied in the page may never reach the desktop's
 # clipboard. There, this script runs in every page and reports what the page
@@ -157,9 +224,24 @@ def model_id(name: str) -> str:
     return "claude-" + re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
 
 
-def is_allowed(url: QUrl) -> bool:
+def service(url: QUrl):
+    if url.scheme() != "https":
+        return None
     host = url.host().lower()
-    return any(host == h or host.endswith("." + h) for h in ALLOWED_HOSTS)
+    if host in GPT_HOSTS:
+        return GPT
+    if any(host == h or host.endswith("." + h) for h in CLAUDE_HOSTS):
+        return CLAUDE
+    return None
+
+
+def restore_url(url):
+    # Keep login redirects and their one-time parameters out of settings.
+    if url.host() == "chatgpt.com" and service(url) == GPT and not url.path().startswith("/auth"):
+        return url
+    if url.host() == "claude.ai" and service(url) == CLAUDE and not url.path().startswith("/login"):
+        return url
+    return QUrl(HOME[service(url) or CLAUDE])
 
 
 def note(text: str) -> None:
@@ -177,7 +259,10 @@ def on_wayland() -> bool:
 
 
 def is_chat(url: QUrl) -> bool:
-    return is_allowed(url) and url.path().startswith("/chat/")
+    if service(url) == GPT:
+        return url.host() == "chatgpt.com" and bool(
+            re.fullmatch(r"/(?:g/[^/]+/)?c/[^/]+/?", url.path()))
+    return service(url) == CLAUDE and url.path().startswith("/chat/")
 
 
 class QuietPage(QWebEnginePage):
@@ -214,29 +299,30 @@ def desktop_copy(text: str) -> None:
         note(f"wl-copy failed: {error}")
 
 
-class ClaudePage(QuietPage):
-    """A page that stays on Claude; other links go to the system browser."""
+class ChatPage(QuietPage):
+    """A page that stays on its service; other links go to the system browser."""
 
-    def __init__(self, profile, window):
+    def __init__(self, profile, window, site):
         super().__init__(profile, window)
         self.window_ref = window
+        self.site = site
         self.featurePermissionRequested.connect(self._grant)
 
     def _grant(self, origin, feature):
-        if is_allowed(origin):
+        if self.site == CLAUDE and service(origin) == CLAUDE:
             self.setFeaturePermission(
                 origin, feature, QWebEnginePage.PermissionPolicy.PermissionGrantedByUser
             )
 
     def acceptNavigationRequest(self, url, nav_type, is_main_frame):
-        if not is_main_frame or is_allowed(url) or url.scheme() in ("about", "blob", "data"):
+        if not is_main_frame or service(url) == self.site or url.scheme() in ("about", "blob", "data"):
             return True
         ok = QDesktopServices.openUrl(url)
-        note(f"link sent to your browser ({'ok' if ok else 'FAILED'}): {url.toString()}")
+        note(f"link sent to your browser ({'ok' if ok else 'FAILED'}): {url.host()}")
         return False
 
     def createWindow(self, _window_type):
-        # Links that want a new window: Claude links open a tab here,
+        # Links that want a new window: same-service links open a tab here,
         # everything else opens in the system browser.
         note("the page asked for a new window")
         temp = QuietPage(self.profile(), self)
@@ -244,12 +330,12 @@ class ClaudePage(QuietPage):
         def route(url, page=temp):
             if url.isEmpty():
                 return
-            if is_allowed(url):
-                note(f"new window opened as a tab: {url.toString()}")
+            if service(url) == self.site:
+                note(f"new window opened as a tab: {url.host()}")
                 self.window_ref.open_tab(url)
             else:
                 ok = QDesktopServices.openUrl(url)
-                note(f"new window sent to your browser ({'ok' if ok else 'FAILED'}): {url.toString()}")
+                note(f"new window sent to your browser ({'ok' if ok else 'FAILED'}): {url.host()}")
             page.deleteLater()
 
         temp.urlChanged.connect(route)
@@ -259,14 +345,14 @@ class ClaudePage(QuietPage):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Claude")
+        self.setWindowTitle("Claude Tabs")
         self.resize(1400, 900)
         self.store = QSettings("claude-tabs", "claude-tabs")
         self.models = {}  # view -> last model name seen
         self.wanted = {}  # view -> [model name a new chat should use, tries left]
 
         # One persistent profile, so the sign-in survives restarts.
-        self.profile = QWebEngineProfile("claude-tabs", self)
+        self.profile = QWebEngineProfile("claude-tabs", QApplication.instance())
         self.profile.setPersistentCookiesPolicy(
             QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies
         )
@@ -281,11 +367,9 @@ class MainWindow(QMainWindow):
         if on_wayland():
             self.install_copy_helper()
 
-        # Left: the chat list. Clicking a chat shows it in the current tab.
-        self.sidebar = QWebEngineView()
-        self.sidebar.setPage(ClaudePage(self.profile, self))
-        self.sidebar.urlChanged.connect(self.sidebar_moved)
-        self.sidebar.setUrl(QUrl(SIDEBAR_URL))
+        # Load each history pane only when first needed.
+        self.left = QStackedWidget()
+        self.sidebars = {}
 
         # Right: the tabs.
         self.tabs = QTabWidget()
@@ -293,10 +377,10 @@ class MainWindow(QMainWindow):
         self.tabs.setMovable(True)
         self.tabs.setDocumentMode(True)
         self.tabs.tabCloseRequested.connect(self.close_tab)
-        self.tabs.currentChanged.connect(lambda _i: self.refresh_window_title())
+        self.tabs.currentChanged.connect(self.sync_sidebar)
 
         splitter = QSplitter()
-        splitter.addWidget(self.sidebar)
+        splitter.addWidget(self.left)
         splitter.addWidget(self.tabs)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
@@ -306,8 +390,8 @@ class MainWindow(QMainWindow):
         self.build_toolbar()
 
         saved = self.store.value("tabs", [], type=list)
-        for address in saved or [HOME_URL]:
-            self.open_tab(QUrl(address), reuse=False)
+        for address in saved or [HOME[CLAUDE]]:
+            self.open_tab(restore_url(QUrl(address)), reuse=False)
         self.tabs.setCurrentIndex(int(self.store.value("current", 0)))
 
         self.timer = QTimer(self)
@@ -357,21 +441,27 @@ class MainWindow(QMainWindow):
             action.triggered.connect(handler)
             bar.addAction(action)
 
-        add("New chat", QKeySequence.StandardKey.AddTab, self.new_chat)
+        add("New Claude", QKeySequence("Ctrl+Shift+1"), lambda: self.new_chat(site=CLAUDE))
+        add("New ChatGPT", QKeySequence("Ctrl+Shift+2"), lambda: self.new_chat(site=GPT))
+        new_tab = QAction(self)
+        new_tab.setShortcut(QKeySequence.StandardKey.AddTab)
+        new_tab.triggered.connect(self.new_chat)
+        self.addAction(new_tab)
         add("Close tab", QKeySequence.StandardKey.Close, lambda: self.close_tab(self.tabs.currentIndex()))
         add("Reload", QKeySequence.StandardKey.Refresh, self.reload_current)
         add("Refresh list", QKeySequence("Ctrl+L"), self.refresh_list)
 
-    def new_chat(self, _checked=False, in_current_tab=False):
+    def new_chat(self, _checked=False, in_current_tab=False, site=None):
         """Start a new chat with the current tab's model.
 
         The toolbar button and Cmd/Ctrl-T open it in a new tab; the chat
         list pane's own "+ New" button reuses the current tab, as on the site.
         """
         current = self.tabs.currentWidget()
-        model = self.models.get(current, "")
-        url = QUrl(HOME_URL)
-        if model:
+        site = site or current.page().site
+        model = self.models.get(current, "") if current and current.page().site == site else ""
+        url = QUrl(HOME[site])
+        if model and site == CLAUDE:
             url.setQuery("model=" + model_id(model))
         if in_current_tab and current is not None:
             view = current
@@ -381,12 +471,29 @@ class MainWindow(QMainWindow):
         if model:
             self.wanted[view] = [model, SELECT_TRIES]
 
+    def sync_sidebar(self, index):
+        if index < 0:
+            return
+        site = self.tabs.widget(index).page().site
+        if site not in self.sidebars:
+            pane = QWebEngineView()
+            pane.setPage(ChatPage(self.profile, self, site))
+            self.sidebars[site] = pane
+            self.left.addWidget(pane)
+            pane.urlChanged.connect(lambda url: self.sidebar_moved(pane, url))
+            if site == GPT:
+                pane.loadFinished.connect(lambda ok: ok and pane.page().runJavaScript(OPEN_HISTORY_JS))
+            pane.setUrl(QUrl(LIST[site]))
+        self.left.setCurrentWidget(self.sidebars[site])
+        self.refresh_window_title()
+
     def refresh_list(self):
-        """Reload the chat list pane, going back to the list if it wandered."""
-        if self.sidebar.url() == QUrl(SIDEBAR_URL):
-            self.sidebar.reload()
+        pane = self.left.currentWidget()
+        target = QUrl(LIST[pane.page().site])
+        if pane.url() == target:
+            pane.reload()
         else:
-            self.sidebar.setUrl(QUrl(SIDEBAR_URL))
+            pane.setUrl(target)
 
     def reload_current(self):
         view = self.tabs.currentWidget()
@@ -394,27 +501,36 @@ class MainWindow(QMainWindow):
             view.reload()
 
     # --------------------------------------------------------------- tabs
+    def find_chat(self, url):
+        flags = QUrl.UrlFormattingOption.RemoveQuery | QUrl.UrlFormattingOption.RemoveFragment
+        for i in range(self.tabs.count()):
+            if self.tabs.widget(i).url().matches(url, flags):
+                return i
+        return -1
+
     def open_tab(self, url, reuse=True):
-        if reuse:
-            for i in range(self.tabs.count()):
-                if self.tabs.widget(i).url().path() == url.path():
-                    self.tabs.setCurrentIndex(i)
-                    return self.tabs.widget(i)
+        index = self.find_chat(url) if reuse and is_chat(url) else -1
+        if index >= 0:
+            self.tabs.setCurrentIndex(index)
+            return self.tabs.widget(index)
         view = QWebEngineView()
-        view.setPage(ClaudePage(self.profile, self))
+        page = ChatPage(self.profile, self, service(url))
+        page.setParent(view)
+        view.setPage(page)
+        view.urlChanged.connect(lambda url: self.changed_url(view, url))
         view.titleChanged.connect(lambda _t, v=view: self.relabel(v))
         view.setUrl(url)
-        index = self.tabs.addTab(view, "New chat")
+        index = self.tabs.addTab(view, view.page().site)
         self.tabs.setCurrentIndex(index)
         return view
 
     def show_chat(self, url):
         """A chat was clicked in the chat list: show it in the current tab,
         as a browser would. If it is already open in a tab, go to that tab."""
-        for i in range(self.tabs.count()):
-            if self.tabs.widget(i).url().path() == url.path():
-                self.tabs.setCurrentIndex(i)
-                return
+        index = self.find_chat(url)
+        if index >= 0:
+            self.tabs.setCurrentIndex(index)
+            return
         current = self.tabs.currentWidget()
         if current is None:
             self.open_tab(url, reuse=False)
@@ -426,33 +542,42 @@ class MainWindow(QMainWindow):
         view = self.tabs.widget(index)
         if view is None:
             return
+        site = view.page().site
         self.tabs.removeTab(index)
         self.models.pop(view, None)
         self.wanted.pop(view, None)
         view.deleteLater()
         if self.tabs.count() == 0:
-            self.open_tab(QUrl(HOME_URL), reuse=False)
+            self.open_tab(QUrl(HOME[site]), reuse=False)
 
-    def sidebar_moved(self, url):
-        # The chat list navigated to a chat or to a new chat: show it in the
-        # current tab instead, and put the list back.
+    def sidebar_moved(self, pane, url):
+        site = pane.page().site
+        if pane != self.left.currentWidget():
+            return
         if is_chat(url):
             self.show_chat(url)
-        elif is_allowed(url) and url.path().rstrip("/") == "/new":
-            self.new_chat(in_current_tab=True)  # the pane's own "+ New" button
+        elif site == CLAUDE and service(url) == CLAUDE and url.path().rstrip("/") == "/new":
+            self.new_chat(in_current_tab=True)
         else:
             return
-        QTimer.singleShot(0, lambda: self.sidebar.setUrl(QUrl(SIDEBAR_URL)))
+        QTimer.singleShot(0, lambda: pane.setUrl(QUrl(LIST[site])))
+
+    def changed_url(self, view, url):
+        self.models.pop(view, None)
+        if is_chat(url) or url.host() in GPT_HOSTS[1:]:
+            self.wanted.pop(view, None)
+        self.relabel(view)
 
     # ------------------------------------------------------------- labels
     def poll_models(self):
         for i in range(self.tabs.count()):
             view = self.tabs.widget(i)
-            view.page().runJavaScript(MODEL_JS, 0, lambda name, v=view: self.got_model(v, name))
+            script = GPT_MODEL_JS if view.page().site == GPT else MODEL_JS
+            view.page().runJavaScript(script, 0, lambda name, v=view, u=view.url(): self.got_model(v, u, name))
 
-    def got_model(self, view, name):
+    def got_model(self, view, url, name):
         try:
-            if self.tabs.indexOf(view) == -1:
+            if self.tabs.indexOf(view) == -1 or view.url() != url:
                 return
         except RuntimeError:  # the tab was closed before the answer came back
             return
@@ -463,7 +588,8 @@ class MainWindow(QMainWindow):
                 del self.wanted[view]
             else:
                 self.wanted[view][1] = tries - 1
-                view.page().runJavaScript(SELECT_JS.replace("WANTED", json.dumps(want)))
+                script = GPT_SELECT_JS if view.page().site == GPT else SELECT_JS
+                view.page().runJavaScript(script.replace("WANTED", json.dumps(want)))
         if name and self.models.get(view) != name:
             self.models[view] = name
             self.relabel(view)
@@ -472,11 +598,13 @@ class MainWindow(QMainWindow):
         index = self.tabs.indexOf(view)
         if index == -1:
             return
-        title = re.sub(r"\s*[-|–]\s*Claude\s*$", "", view.title() or "").strip()
-        if not title or title.startswith("http") or title == "Claude":
+        site = view.page().site
+        title = re.sub(rf"\s*[-|–]\s*{site}\s*$", "", view.title() or "").strip()
+        title = re.sub(rf"^{site}\s*[-|–]\s*", "", title)
+        if not title or title.startswith("http") or title == site:
             title = "New chat"
         model = self.models.get(view, "")
-        full = f"{model} · {title}" if model else title
+        full = f"{model} · {title}" if model else f"{site} · {title}"
         short = full if len(full) <= MAX_LABEL else full[: MAX_LABEL - 1] + "…"
         self.tabs.setTabText(index, short)
         self.tabs.setTabToolTip(index, full)
@@ -485,11 +613,15 @@ class MainWindow(QMainWindow):
     def refresh_window_title(self):
         index = self.tabs.currentIndex()
         tip = self.tabs.tabToolTip(index) if index >= 0 else ""
-        self.setWindowTitle(f"{tip} — Claude" if tip else "Claude")
+        self.setWindowTitle(f"{tip} — {self.tabs.currentWidget().page().site}" if tip else "Claude Tabs")
 
     # -------------------------------------------------------------- close
     def closeEvent(self, event):
-        addresses = [self.tabs.widget(i).url().toString() for i in range(self.tabs.count())]
+        addresses = []
+        for i in range(self.tabs.count()):
+            view = self.tabs.widget(i)
+            url = view.url()
+            addresses.append(restore_url(url).toString() if service(url) else HOME[view.page().site])
         self.store.setValue("tabs", addresses)
         self.store.setValue("current", self.tabs.currentIndex())
         super().closeEvent(event)
