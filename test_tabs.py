@@ -42,7 +42,11 @@ class Tabs(unittest.TestCase):
             w.new_chat(site=c.GPT)
             current = w.tabs.currentWidget()
             self.assertNotIn(current, w.wanted)
+            self.assertNotIn(c.GPT, w.sidebars)
+            self.assertIs(w.left.currentWidget(), w.history_button)
+            w.history_button.click()
             self.assertIs(w.left.currentWidget(), w.sidebars[c.GPT])
+            self.assertEqual(w.sidebars[c.GPT].url(), QUrl(c.HOME[c.GPT]))
             w.models[current] = "Thinking"
             w.new_chat()
             self.assertEqual(w.wanted[w.tabs.currentWidget()][0], "Thinking")
@@ -59,6 +63,14 @@ class Tabs(unittest.TestCase):
             restored = c.MainWindow()
             self.assertEqual(restored.tabs.widget(2).url(), chat)
             self.assertEqual(restored.tabs.currentIndex(), 0)
+            self.assertNotIn(c.GPT, restored.sidebars)
+            self.assertTrue(restored.tabs.widget(1).page().newWindowRequested)
+            request = unittest.mock.Mock()
+            request.requestedUrl.return_value = QUrl("https://auth.openai.com/login")
+            restored.tabs.widget(1).page().route_window(request)
+            request.openIn.assert_called_once_with(restored.tabs.currentWidget().page())
+            self.assertFalse(hasattr(restored.tabs.currentWidget(), "target"))
+            restored.tabs.currentWidget().target = request.requestedUrl.return_value
             restored.close()
             QTest.qWait(10)
             for window in (w, restored):

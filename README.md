@@ -7,7 +7,9 @@ web sign-in. No API key is needed.
 
 Existing installations keep the same launcher, profile and settings.
 Claude opens first on a fresh install. Choose **New ChatGPT** to sign in
-on the right, then **Refresh list** to update the left pane. If ChatGPT
+on the right. After sign-in, click **Load ChatGPT history after sign-in**
+or **Refresh list**. This extra step once per launch prevents the left
+pane from starting another sign-in at the same time. If ChatGPT
 collapses history, use the menu in the upper left. Resizing the pane can
 also help. The app loads each service only when you open a tab for it.
 
@@ -101,7 +103,8 @@ already works around this. To start the program directly, use:
 XKB_CONFIG_ROOT=/usr/share/X11/xkb ~/claude-tabs-env/bin/python claude_tabs.py
 ```
 
-**For ChatGPT, use email sign-in if available.** Google, Apple and Microsoft
+**For ChatGPT, use the method that works for your account.** Try email
+here only if it works in a private browser window. Google, Apple and Microsoft
 sign-in leave the app for your external browser. Signing in there does
 not sign you in here. Accounts requiring those providers may be unable to
 sign in. For Claude, try an email link if Google refuses the embedded

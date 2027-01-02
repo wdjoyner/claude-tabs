@@ -27,7 +27,7 @@ from PyQt6.QtWebEngineCore import (
 )
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWidgets import (
-    QStackedWidget,
+    QStackedWidget, QPushButton,
     QApplication, QFileDialog, QMainWindow, QSplitter, QTabWidget, QToolBar,
 )
 
@@ -309,6 +309,7 @@ class ChatPage(QuietPage):
         self.window_ref = window
         self.site = site
         self.featurePermissionRequested.connect(self._grant)
+        self.newWindowRequested.connect(self.route_window)
 
     def _grant(self, origin, feature):
         if self.site == CLAUDE and service(origin) == CLAUDE:
@@ -323,25 +324,14 @@ class ChatPage(QuietPage):
         note(f"link sent to your browser ({'ok' if ok else 'FAILED'}): {url.host()}")
         return False
 
-    def createWindow(self, _window_type):
-        # Links that want a new window: same-service links open a tab here,
-        # everything else opens in the system browser.
-        note("the page asked for a new window")
-        temp = QuietPage(self.profile(), self)
-
-        def route(url, page=temp):
-            if url.isEmpty():
-                return
-            if service(url) == self.site:
-                note(f"new window opened as a tab: {url.host()}")
-                self.window_ref.open_tab(url)
-            else:
-                ok = QDesktopServices.openUrl(url)
-                note(f"new window sent to your browser ({'ok' if ok else 'FAILED'}): {url.host()}")
-            page.deleteLater()
-
-        temp.urlChanged.connect(route)
-        return temp
+    def route_window(self, request):
+        # Preserve the original navigation, including any form submission.
+        # Loading the URL in a temporary page first can consume a login link.
+        url = request.requestedUrl()
+        if service(url) == self.site:
+            self.window_ref.open_tab(url, request=request)
+        elif url.scheme() in ("http", "https"):
+            QDesktopServices.openUrl(url)
 
 
 class MainWindow(QMainWindow):
@@ -372,6 +362,9 @@ class MainWindow(QMainWindow):
         # Load each history pane only when first needed.
         self.left = QStackedWidget()
         self.sidebars = {}
+        self.history_button = QPushButton("Load ChatGPT history after sign-in")
+        self.history_button.clicked.connect(self.refresh_list)
+        self.left.addWidget(self.history_button)
 
         # Right: the tabs.
         self.tabs = QTabWidget()
@@ -474,10 +467,16 @@ class MainWindow(QMainWindow):
         if model:
             self.wanted[view] = [model, SELECT_TRIES]
 
-    def sync_sidebar(self, index):
+    def sync_sidebar(self, index, *, load_history=False):
         if index < 0:
             return
         site = self.tabs.widget(index).page().site
+        # Both views share cookies. Avoid starting a second ChatGPT login
+        # while the user is still authenticating in the right-hand tab.
+        if site == GPT and site not in self.sidebars and not load_history:
+            self.left.setCurrentWidget(self.history_button)
+            self.refresh_window_title()
+            return
         if site not in self.sidebars:
             pane = QWebEngineView()
             pane.setPage(ChatPage(self.profile, self, site))
@@ -492,6 +491,9 @@ class MainWindow(QMainWindow):
 
     def refresh_list(self):
         pane = self.left.currentWidget()
+        if pane is self.history_button:
+            self.sync_sidebar(self.tabs.currentIndex(), load_history=True)
+            return
         target = QUrl(LIST[pane.page().site])
         if pane.url() == target:
             pane.reload()
@@ -511,7 +513,7 @@ class MainWindow(QMainWindow):
                 return i
         return -1
 
-    def open_tab(self, url, reuse=True):
+    def open_tab(self, url, reuse=True, request=None):
         index = self.find_chat(url) if reuse and is_chat(url) else -1
         if index >= 0:
             self.tabs.setCurrentIndex(index)
@@ -522,7 +524,10 @@ class MainWindow(QMainWindow):
         view.setPage(page)
         view.urlChanged.connect(lambda url: self.changed_url(view, url))
         view.titleChanged.connect(lambda _t, v=view: self.relabel(v))
-        view.setUrl(url)
+        if request is None:
+            view.setUrl(url)
+        else:
+            request.openIn(page)
         index = self.tabs.addTab(view, view.page().site)
         self.tabs.setCurrentIndex(index)
         return view
