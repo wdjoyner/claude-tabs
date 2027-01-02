@@ -31,6 +31,8 @@ from PyQt6.QtWidgets import (
     QApplication, QFileDialog, QMainWindow, QSplitter, QTabWidget, QToolBar,
 )
 
+from transfer import transfer
+
 # ---------------------------------------------------------------- settings
 CLAUDE, GPT = "Claude", "ChatGPT"
 HOME = {CLAUDE: "https://claude.ai/new", GPT: "https://chatgpt.com/"}
@@ -441,8 +443,8 @@ class MainWindow(QMainWindow):
             action.triggered.connect(handler)
             bar.addAction(action)
 
-        add("New Claude", QKeySequence("Ctrl+Shift+1"), lambda: self.new_chat(site=CLAUDE))
-        add("New ChatGPT", QKeySequence("Ctrl+Shift+2"), lambda: self.new_chat(site=GPT))
+        add("New Claude", QKeySequence("Ctrl+Alt+C"), lambda: self.new_chat(site=CLAUDE))
+        add("New ChatGPT", QKeySequence("Ctrl+Alt+G"), lambda: self.new_chat(site=GPT))
         new_tab = QAction(self)
         new_tab.setShortcut(QKeySequence.StandardKey.AddTab)
         new_tab.triggered.connect(self.new_chat)
@@ -450,6 +452,7 @@ class MainWindow(QMainWindow):
         add("Close tab", QKeySequence.StandardKey.Close, lambda: self.close_tab(self.tabs.currentIndex()))
         add("Reload", QKeySequence.StandardKey.Refresh, self.reload_current)
         add("Refresh list", QKeySequence("Ctrl+L"), self.refresh_list)
+        add("Transfer…", QKeySequence("Ctrl+Shift+T"), lambda: transfer(self.tabs))
 
     def new_chat(self, _checked=False, in_current_tab=False, site=None):
         """Start a new chat with the current tab's model.

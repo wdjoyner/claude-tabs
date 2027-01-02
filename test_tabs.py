@@ -8,6 +8,7 @@ if sys.platform.startswith("linux"):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import claude_tabs as c
+import transfer
 from PyQt6.QtCore import QUrl, QEventLoop, QTimer
 from PyQt6.QtTest import QTest
 
@@ -97,3 +98,119 @@ class Tabs(unittest.TestCase):
         self.assertEqual(evaluate("document.querySelector('button').innerText"), "Open")
         page.deleteLater()
         QTest.qWait(10)
+
+
+class Transfers(unittest.TestCase):
+    def setUp(self):
+        self.view = c.QWebEngineView()
+        self.view.show()
+        self.page = self.view.page()
+
+    def tearDown(self):
+        self.view.close()
+        self.view.deleteLater()
+        QTest.qWait(20)
+
+    def load(self, site, html):
+        self.url = QUrl(c.HOME[site])
+        loop = QEventLoop()
+        self.page.loadFinished.connect(loop.quit)
+        self.page.setHtml(html, self.url)
+        QTimer.singleShot(5000, loop.quit)
+        loop.exec()
+        self.page.loadFinished.disconnect(loop.quit)
+
+    def js(self, code, *args, url=None):
+        result = []
+        loop = QEventLoop()
+        self.page.runJavaScript(transfer.script(code, url or self.url, *args), 1,
+                                lambda value: (result.append(value), loop.quit()))
+        QTimer.singleShot(3000, loop.quit)
+        loop.exec()
+        return result[0]
+
+    def test_read(self):
+        for site, user, bot in (
+            (c.GPT, 'data-message-author-role="user"', 'data-message-author-role="assistant"'),
+            (c.CLAUDE, 'data-testid="user-message"', 'class="font-claude-response"'),
+        ):
+            self.load(site, f"""<nav>Private history</nav><div id="q" {user}>Question</div>
+                <div {bot}>First</div><div {bot}>Proof <span class="katex">
+                <annotation encoding="application/x-tex">x^2</annotation><span>duplicate</span>
+                </span><button>Copy</button></div><textarea>draft</textarea>""")
+            self.js('(()=>window.getSelection().selectAllChildren(document.getElementById("q")))')
+            self.assertEqual(self.js(transfer.READ), [
+                "Question", "Proof $x^2$",
+                f"User:\nQuestion\n\n{site}:\nFirst\n\n{site}:\nProof $x^2$"])
+
+    def test_insert(self):
+        text = 'A "quote" and <b>literal</b>\nσ(x) = 2x'
+        for site, editor in (
+            (c.GPT, '<textarea id="prompt-textarea"></textarea>'),
+            (c.GPT, '<div id="prompt-textarea" contenteditable="true"><p><br></p></div>'),
+            (c.CLAUDE, '<div class="ProseMirror" contenteditable="true"><p><br></p></div>'),
+        ):
+            self.load(site, '<form onsubmit="document.title=1;return false">' + editor + '</form>')
+            self.assertIn("changed", self.js(transfer.INSERT, text, url=QUrl("https://claude.ai/chat/other")))
+            self.assertEqual(self.js(transfer.INSERT, text), "ok")
+            self.assertIn("draft", self.js(transfer.INSERT, "overwrite"))
+            # Chromium uses a paragraph per line in rich text editors.
+            self.assertEqual(self.js(r"""(() => {
+                const e = document.activeElement;
+                return e.value || Array.from(e.children, p => p.textContent).join("\n");
+            })"""), text)
+            self.assertNotEqual(self.page.title(), "1")
+
+    def test_review(self):
+        from PyQt6.QtWidgets import QDialogButtonBox, QComboBox
+        d = transfer.Review(None, "Source", ["Selection", "Answer", "All"], ["Destination"])
+        button = next(b for b in d.findChild(QDialogButtonBox).buttons() if b.text() == "Insert draft")
+        self.assertFalse(button.isEnabled())
+        d.target.setCurrentIndex(0)
+        self.assertTrue(button.isEnabled())
+        self.assertEqual(d.message(), "Selection")
+        d.findChildren(QComboBox)[1].setCurrentIndex(1)
+        d.instruction.setPlainText("Referee")
+        self.assertEqual(d.message(), "Answer\n\nReferee")
+        d.preview.clear()
+        self.assertFalse(button.isEnabled())
+        d.reject()
+
+    def test_between_tabs(self):
+        from PyQt6.QtWidgets import QTabWidget
+
+        tabs = QTabWidget()
+        other = c.QWebEngineView()
+        tabs.addTab(self.view, "ChatGPT")
+        tabs.addTab(other, "Claude")
+        tabs.show()
+        self.load(c.GPT, '<div data-message-author-role="assistant">Proof</div>')
+        self.page = other.page()
+        self.load(c.CLAUDE, '<div class="ProseMirror" contenteditable="true"></div>')
+
+        def confirm(dialog):
+            dialog.target.setCurrentIndex(0)
+            dialog.instruction.setPlainText("Please check.")
+            return 1
+
+        with patch.object(transfer.Review, "exec", return_value=0):
+            transfer.transfer(tabs)
+            QTest.qWait(250)
+            self.assertEqual(tabs.currentIndex(), 0)
+            self.assertEqual(self.js("(()=>document.body.innerText)"), "")
+        with patch.object(transfer.Review, "exec", confirm):
+            transfer.transfer(tabs)
+            QTest.qWait(400)
+            self.assertEqual(tabs.currentIndex(), 1)
+            self.assertIn("Please check.", self.js("(()=>document.body.innerText)"))
+            self.assertIn("Proof", self.js("(()=>document.body.innerText)"))
+            self.load(c.CLAUDE, '<div class="font-claude-response">Report</div>')
+            self.page = self.view.page()
+            self.load(c.GPT, '<textarea id="prompt-textarea"></textarea>')
+            transfer.transfer(tabs)
+            QTest.qWait(400)
+            self.assertEqual(tabs.currentIndex(), 0)
+            self.assertEqual(self.js("(()=>document.querySelector('textarea').value)"),
+                             "Report\n\nPlease check.")
+        self.view.setParent(None)
+        tabs.close()

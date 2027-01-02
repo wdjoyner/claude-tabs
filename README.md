@@ -101,8 +101,11 @@ already works around this. To start the program directly, use:
 XKB_CONFIG_ROOT=/usr/share/X11/xkb ~/claude-tabs-env/bin/python claude_tabs.py
 ```
 
-Use email sign-in where available. Google sign-in often refuses embedded
-browsers such as this one.
+**For ChatGPT, use email sign-in if available.** Google, Apple and Microsoft
+sign-in leave the app for your external browser. Signing in there does
+not sign you in here. Accounts requiring those providers may be unable to
+sign in. For Claude, try an email link if Google refuses the embedded
+browser.
 
 To stop the program, close its window. To get a newer version later, run
 `git pull` in the `claude-tabs` folder and start it again.
@@ -113,16 +116,38 @@ To stop the program, close its window. To get a newer version later, run
 | --- | --- |
 | Show a chat in the current tab | Click it in the left pane |
 | Open a chat in a new tab | Cmd/Ctrl-click it in the left pane |
-| New Claude tab | **New Claude** or Cmd/Ctrl-Shift-1 |
-| New ChatGPT tab | **New ChatGPT** or Cmd/Ctrl-Shift-2 |
+| New Claude tab | **New Claude** or Cmd-Option-C (Mac) or Ctrl-Alt-C (Linux) |
+| New ChatGPT tab | **New ChatGPT** or Cmd-Option-G (Mac) or Ctrl-Alt-G (Linux) |
 | New tab on the current service | Cmd/Ctrl-T |
 | New chat in the current tab | Claude **+ New** in the left pane, or ChatGPT **New chat** in the right pane |
+| Transfer text | **Transfer…** or Cmd/Ctrl-Shift-T |
 | Close a tab | Toolbar **Close tab**, or Cmd/Ctrl-W |
 | Reload a tab | Toolbar **Reload**, or Cmd/Ctrl-R |
 | Refresh the chat list | Toolbar **Refresh list**, or Cmd/Ctrl-L |
 
 Saved conversations stay in the service's account history. Tab order and
 open tabs are local to each computer. Temporary chats may be lost on close.
+
+## Transfer a proof or a reply to another tab
+
+1. Open the destination conversation and leave its message box empty.
+   Return to the source tab and wait for the response to finish.
+2. Highlight a passage if desired, then choose **Transfer…**. Choose the
+   destination by tab number, service and title.
+3. Choose **Selected text**, **Last AI response** or **Loaded conversation**.
+   Only available choices appear. Switching choices resets the editable
+   preview. Check the text, remove anything private and optionally append
+   an instruction such as “Please referee the proof, checking each bound.”
+4. Click **Insert draft**. The destination site can now read or save the
+   draft. Check the text and any existing attachments before you press
+   **Send** yourself. Cancel before inserting to share nothing.
+
+The app transfers plain text once, without using the clipboard or saving
+a transfer history. It skips files and images. Loaded conversations include
+only messages the page currently renders. Older turns may be missing.
+When available, the app uses embedded KaTeX source for equations in replies
+and conversations. Check formulas, tables and code indentation in the
+preview. If the site changes its markup, try selecting a passage manually.
 
 ## Settings
 
@@ -140,6 +165,13 @@ The settings are the constants at the top of `claude_tabs.py`:
 
 ## Known limits
 
+- **Voice.** The app does not grant ChatGPT microphone access. Use text
+  input. Claude retains its existing permission behavior.
+- **Links between services.** A link from Claude to ChatGPT or vice versa
+  opens in your normal browser. Use the toolbar to work inside the app.
+- **Tab labels.** The service name appears until the picker is detected
+  and briefly while the model is checked again after navigation.
+
 - **It reads the visible model picker on each site.** There is no official hook for the model name
   or for choosing a model, so the script finds the model button on the page.
   If the site's layout changes, the model may vanish from the tab labels, or new
@@ -150,7 +182,7 @@ The settings are the constants at the top of `claude_tabs.py`:
   a new chat may not be able to switch to it.
 - **Testing.** Run `python -m unittest test_tabs` with the dependencies
   installed. Offline fixtures cover routing, switching services, tab restore,
-  and a sample ChatGPT picker. Live sign-in, history, model changes, clipboard
+  a sample ChatGPT picker, and transfers in both directions. Live sign-in, history, model changes, clipboard
   and downloads need checking on both desktops.
 - **The left pane is narrow.** claude.ai shows its small-window layout there,
   with its menu behind a toggle in the upper left. Widen the pane by dragging
