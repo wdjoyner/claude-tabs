@@ -2,22 +2,19 @@
 
 A personal PyQt6 browser for macOS and Linux, unaffiliated with Anthropic
 or OpenAI. Keep Claude and ChatGPT conversations side by side in the tab
-bar. The left pane follows the selected service. Each site uses its own
-web sign-in. No API key is needed.
+bar. Each site uses its own web sign-in. No API key is needed.
 
-Existing installations keep the same launcher, profile and settings.
-Claude opens first on a fresh install. Choose **New ChatGPT** to sign in
-on the right. After sign-in, click **Load ChatGPT history after sign-in**
-or **Refresh list**. This extra step once per launch prevents the left
-pane from starting another sign-in at the same time. If ChatGPT
-collapses history, use the menu in the upper left. Resizing the pane can
-also help. The app loads each service only when you open a tab for it.
+Choose **New ChatGPT** or **New Claude**. Use the site's own sidebar
+button in the upper left to show or hide its history. Both sites use the
+whole window by default.
 
 ## What it does
 
-- **One chat list, many tabs.** Clicking a chat in the left pane shows it in
-  the current tab, as a browser would, or jumps to its tab if it is already
-  open. Cmd/Ctrl-click opens it in a new tab.
+- **Optional Claude list.** Choose **Claude list** to toggle the original
+  separate recents pane. The app remembers its width and visibility and
+  hides it on ChatGPT tabs. Clicking a chat in this optional pane opens
+  it in the current tab or jumps to its existing tab. Cmd/Ctrl-click opens
+  a new tab.
 - **Model in the tab label.** Each tab reads like `Fable 5.2 · Chat title`, and
   the label follows along when you switch models.
 - **New chats keep the model.** The app tries to match the current model when
@@ -25,7 +22,7 @@ also help. The app loads each service only when you open a tab for it.
 - **External links.** Links to other sites open in your normal browser.
 - **Downloads ask where to save.** A download opens the usual "Save As"
   window, starting in the folder you used last.
-- **Refresh the list.** The chat list does not update by itself; the
+- **Refresh the list.** The optional Claude list does not update by itself; the
   **Refresh list** button reloads it.
 - **Remembers things.** Your sign-in and your open tabs come back after a restart.
 
@@ -117,8 +114,8 @@ To stop the program, close its window. To get a newer version later, run
 
 | Action | How |
 | --- | --- |
-| Show a chat in the current tab | Click it in the left pane |
-| Open a chat in a new tab | Cmd/Ctrl-click it in the left pane |
+| Show a chat in the current tab | Click it in the site’s history |
+| Open a chat in a new tab | Cmd/Ctrl-click a chat link |
 | New Claude tab | **New Claude** or Cmd-Option-C (Mac) or Ctrl-Alt-C (Linux) |
 | New ChatGPT tab | **New ChatGPT** or Cmd-Option-G (Mac) or Ctrl-Alt-G (Linux) |
 | New tab on the current service | Cmd/Ctrl-T |
@@ -126,7 +123,8 @@ To stop the program, close its window. To get a newer version later, run
 | Transfer text | **Transfer…** or Cmd/Ctrl-Shift-T |
 | Close a tab | Toolbar **Close tab**, or Cmd/Ctrl-W |
 | Reload a tab | Toolbar **Reload**, or Cmd/Ctrl-R |
-| Refresh the chat list | Toolbar **Refresh list**, or Cmd/Ctrl-L |
+| Toggle the extra Claude list | **Claude list** or Cmd/Ctrl-Shift-L |
+| Refresh the extra Claude list | Toolbar **Refresh list**, or Cmd/Ctrl-L |
 
 Saved conversations stay in the service's account history. Tab order and
 open tabs are local to each computer. Temporary chats may be lost on close.
@@ -159,7 +157,7 @@ The settings are the constants at the top of `claude_tabs.py`:
 | Name | Meaning |
 | --- | --- |
 | `HOME` | The page a new tab opens |
-| `LIST` | The page shown in the left pane |
+| `CLAUDE_LIST` | The page shown in the left pane |
 | `SIDEBAR_WIDTH` | Starting width of the left pane, in pixels |
 | `CLAUDE_HOSTS`, `GPT_HOSTS` | Sites the window may visit; everything else goes to your browser |
 | `MAX_LABEL` | Longest tab label, in characters |
@@ -187,7 +185,7 @@ The settings are the constants at the top of `claude_tabs.py`:
   installed. Offline fixtures cover routing, switching services, tab restore,
   a sample ChatGPT picker, and transfers in both directions. Live sign-in, history, model changes, clipboard
   and downloads need checking on both desktops.
-- **The left pane is narrow.** claude.ai shows its small-window layout there,
+- **The optional Claude pane is narrow.** claude.ai shows its small-window layout there,
   with its menu behind a toggle in the upper left. Widen the pane by dragging
   the divider.
 - **Human-verification pages.** If either site's "Just a moment..." check never

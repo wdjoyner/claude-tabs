@@ -2,7 +2,7 @@
 """
 claude_tabs.py -- a small Claude and ChatGPT browser.
 
-Layout:  one chat-list pane on the left, tabbed chats on the right.
+Layout:  tabbed chats with an optional Claude recents pane.
          Each tab is labeled "<model> · <chat title>".
 
 Install: pip install PyQt6 PyQt6-WebEngine
@@ -27,7 +27,6 @@ from PyQt6.QtWebEngineCore import (
 )
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWidgets import (
-    QStackedWidget, QPushButton,
     QApplication, QFileDialog, QMainWindow, QSplitter, QTabWidget, QToolBar,
 )
 
@@ -36,7 +35,7 @@ from transfer import transfer
 # ---------------------------------------------------------------- settings
 CLAUDE, GPT = "Claude", "ChatGPT"
 HOME = {CLAUDE: "https://claude.ai/new", GPT: "https://chatgpt.com/"}
-LIST = {CLAUDE: "https://claude.ai/recents", GPT: HOME[GPT]}
+CLAUDE_LIST = "https://claude.ai/recents"
 SIDEBAR_WIDTH = 340
 CLAUDE_HOSTS = ("claude.ai", "claude.com", "anthropic.com")
 GPT_HOSTS = ("chatgpt.com", "auth.openai.com", "auth0.openai.com")
@@ -144,24 +143,6 @@ GPT_SELECT_JS = "(function(want) {" + GPT_PICKER + """
     }, 350);
   }, 350);
 })(WANTED);"""
-
-# ChatGPT collapses history at phone widths. Open it once after hydration.
-OPEN_HISTORY_JS = """
-(function () {
-  if (location.hostname !== "chatgpt.com") return;
-  let tries = 20;
-  const timer = setInterval(() => {
-    if (--tries <= 0) clearInterval(timer);
-    const button = document.querySelector(
-      'button[data-testid="open-sidebar-button"], button[aria-label="Open sidebar" i]');
-    if (button && button.getClientRects().length) {
-      clearInterval(timer);
-      button.click();
-    }
-  }, 300);
-})();
-"""
-
 
 # On Linux under Wayland, text copied in the page may never reach the desktop's
 # clipboard. There, this script runs in every page and reports what the page
@@ -359,12 +340,12 @@ class MainWindow(QMainWindow):
         if on_wayland():
             self.install_copy_helper()
 
-        # Load each history pane only when first needed.
-        self.left = QStackedWidget()
-        self.sidebars = {}
-        self.history_button = QPushButton("Load ChatGPT history after sign-in")
-        self.history_button.clicked.connect(self.refresh_list)
-        self.left.addWidget(self.history_button)
+        # Each site already has a history menu. Keep the original Claude
+        # recents pane available on request, with its own remembered width.
+        self.left = QWebEngineView()
+        self.left.hide()
+        self.list_page = None
+        self.list_width = self.store.value("list_width", SIDEBAR_WIDTH, type=int)
 
         # Right: the tabs.
         self.tabs = QTabWidget()
@@ -379,7 +360,9 @@ class MainWindow(QMainWindow):
         splitter.addWidget(self.tabs)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
-        splitter.setSizes([SIDEBAR_WIDTH, 1400 - SIDEBAR_WIDTH])
+        splitter.setCollapsible(0, False)
+        splitter.setCollapsible(1, False)
+        splitter.splitterMoved.connect(self.remember_width)
         self.setCentralWidget(splitter)
 
         self.build_toolbar()
@@ -435,6 +418,7 @@ class MainWindow(QMainWindow):
             action.setShortcut(shortcut)
             action.triggered.connect(handler)
             bar.addAction(action)
+            return action
 
         add("New Claude", QKeySequence("Ctrl+Alt+C"), lambda: self.new_chat(site=CLAUDE))
         add("New ChatGPT", QKeySequence("Ctrl+Alt+G"), lambda: self.new_chat(site=GPT))
@@ -444,7 +428,10 @@ class MainWindow(QMainWindow):
         self.addAction(new_tab)
         add("Close tab", QKeySequence.StandardKey.Close, lambda: self.close_tab(self.tabs.currentIndex()))
         add("Reload", QKeySequence.StandardKey.Refresh, self.reload_current)
-        add("Refresh list", QKeySequence("Ctrl+L"), self.refresh_list)
+        self.list_action = add("Claude list", QKeySequence("Ctrl+Shift+L"), self.toggle_list)
+        self.list_action.setCheckable(True)
+        self.list_action.setChecked(self.store.value("show_claude_list", False, type=bool))
+        self.refresh_action = add("Refresh list", QKeySequence("Ctrl+L"), self.refresh_list)
         add("Transfer…", QKeySequence("Ctrl+Shift+T"), lambda: transfer(self.tabs))
 
     def new_chat(self, _checked=False, in_current_tab=False, site=None):
@@ -467,38 +454,49 @@ class MainWindow(QMainWindow):
         if model:
             self.wanted[view] = [model, SELECT_TRIES]
 
-    def sync_sidebar(self, index, *, load_history=False):
+    def remember_width(self, position, index):
+        if not self.left.isHidden():
+            self.list_width = self.centralWidget().sizes()[0]
+            self.store.setValue("list_width", self.list_width)
+
+    def toggle_list(self, checked):
+        self.store.setValue("show_claude_list", checked)
+        self.sync_sidebar(self.tabs.currentIndex())
+
+    def sync_sidebar(self, index):
         if index < 0:
             return
-        site = self.tabs.widget(index).page().site
-        # Both views share cookies. Avoid starting a second ChatGPT login
-        # while the user is still authenticating in the right-hand tab.
-        if site == GPT and site not in self.sidebars and not load_history:
-            self.left.setCurrentWidget(self.history_button)
-            self.refresh_window_title()
-            return
-        if site not in self.sidebars:
-            pane = QWebEngineView()
-            pane.setPage(ChatPage(self.profile, self, site))
-            self.sidebars[site] = pane
-            self.left.addWidget(pane)
-            pane.urlChanged.connect(lambda url: self.sidebar_moved(pane, url))
-            if site == GPT:
-                pane.loadFinished.connect(lambda ok: ok and pane.page().runJavaScript(OPEN_HISTORY_JS))
-            pane.setUrl(QUrl(LIST[site]))
-        self.left.setCurrentWidget(self.sidebars[site])
+        claude = self.tabs.widget(index).page().site == CLAUDE
+        self.list_action.setVisible(claude)
+        show = claude and self.list_action.isChecked()
+        self.refresh_action.setVisible(show)
+        if show and self.left.isHidden():
+            if self.list_page is None:
+                self.list_page = ChatPage(self.profile, self, CLAUDE)
+                self.left.setPage(self.list_page)
+                self.left.urlChanged.connect(self.sidebar_moved)
+                self.left.setUrl(QUrl(CLAUDE_LIST))
+            self.left.show()
+            self.restore_width()
+        elif not show:
+            self.left.hide()
         self.refresh_window_title()
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not self.left.isHidden():
+            self.restore_width()
+
+    def restore_width(self):
+        splitter = self.centralWidget()
+        width = min(max(160, self.list_width), splitter.width() // 2)
+        splitter.setSizes([width, splitter.width() - width])
+
     def refresh_list(self):
-        pane = self.left.currentWidget()
-        if pane is self.history_button:
-            self.sync_sidebar(self.tabs.currentIndex(), load_history=True)
-            return
-        target = QUrl(LIST[pane.page().site])
-        if pane.url() == target:
-            pane.reload()
+        if self.left.url() == QUrl(CLAUDE_LIST):
+            self.left.reload()
         else:
-            pane.setUrl(target)
+            self.left.setUrl(QUrl(CLAUDE_LIST))
 
     def reload_current(self):
         view = self.tabs.currentWidget()
@@ -558,17 +556,16 @@ class MainWindow(QMainWindow):
         if self.tabs.count() == 0:
             self.open_tab(QUrl(HOME[site]), reuse=False)
 
-    def sidebar_moved(self, pane, url):
-        site = pane.page().site
-        if pane != self.left.currentWidget():
+    def sidebar_moved(self, url):
+        if self.left.isHidden() or service(url) != CLAUDE:
             return
         if is_chat(url):
             self.show_chat(url)
-        elif site == CLAUDE and service(url) == CLAUDE and url.path().rstrip("/") == "/new":
+        elif url.path().rstrip("/") == "/new":
             self.new_chat(in_current_tab=True)
         else:
             return
-        QTimer.singleShot(0, lambda: pane.setUrl(QUrl(LIST[site])))
+        QTimer.singleShot(0, lambda: self.left.setUrl(QUrl(CLAUDE_LIST)))
 
     def changed_url(self, view, url):
         self.models.pop(view, None)
